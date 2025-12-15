@@ -1,0 +1,789 @@
+openapi: 3.0.3
+info:
+  title: Bedrock Document Processing API
+  description: |
+    API for processing documents with AWS Bedrock to extract structured data from
+    documents (particularly packing lists), manage prompts, and handle document classification.
+
+    The API supports creating, retrieving, and updating prompt templates for document processing,
+    including converting variable-based prompts to static versions.
+  version: 1.2.0
+  contact:
+    email: support@example.com
+
+servers:
+  - url: https://uat-bda.wowl.io
+    description: Development server
+
+tags:
+  - name: Document Processing
+    description: Operations for document processing and data extraction
+  - name: Prompt Management
+    description: Operations for managing prompts used in document processing
+
+paths:
+  /api/identify:
+    post:
+      tags:
+        - Document Processing
+      summary: Identify document type and insert into database
+      description: |
+        Identifies the type of the document and inserts relevant information into the database.
+      operationId: identifyDocument
+      requestBody:
+        description: Document identification request containing S3 URL and booking request ID
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - s3_url
+                - booking_req_id
+              properties:
+                s3_url:
+                  type: string
+                  description: S3 URL of the document to process
+                  example: "https://s3.amazonaws.com/bucket/document.pdf"
+                booking_req_id:
+                  type: string
+                  description: Booking request identifier
+                  example: "WB24619149"
+      responses:
+        '201':
+          description: Document identified and inserted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_code:
+                    type: integer
+                    example: 201
+                  message:
+                    type: string
+                    example: "Document processing complete. Document IDs: ['PL_invoice123_doc_1']"
+                  errors:
+                    type: array
+                    items:
+                      type: string
+                    example: []
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_code:
+                    type: integer
+                    example: 400
+                  status:
+                    type: string
+                    example: "error"
+                  message:
+                    type: string
+                    example: "Invalid request parameters"
+                  error_code:
+                    type: string
+                    example: "VALIDATION_ERROR"
+                  validation_errors:
+                    type: array
+                    items:
+                      type: string
+                    example: ["s3_url is required", "booking_req_id is required"]
+                  timestamp:
+                    type: string
+                    example: "2024-12-11T12:34:56"
+
+  /api/extract:
+    post:
+      tags:
+        - Document Processing
+      summary: Extract data from document
+      description: |
+        Extracts structured data from a document using AI processing.
+      operationId: extractData
+      requestBody:
+        description: Data extraction request
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - prompt_arn
+                - document_id
+                - booking_id
+              properties:
+                prompt_arn:
+                  type: string
+                  description: ARN of the prompt to use for extraction
+                  example: "arn:aws:bedrock:ap-south-1:123456789012:prompt/ABC123:1"
+                document_id:
+                  type: string
+                  description: ID of the document to extract data from
+                  example: "PL_invoice123_doc_1"
+                booking_id:
+                  type: string
+                  description: booking_id of the document
+                  example: "WB24619149"
+                mark_down:
+                  type: string
+                  description: Optional markdown text to use instead of retrieving from database
+                  example: "# Document Content\n\nSome markdown text"
+      responses:
+        '200':
+          description: Data extracted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Extracted data response (structure varies based on document type)
+                example:
+                  booking_id: "20408833"
+                  booking_req_id: "WB24619149"
+                  shipper: "Carrier TRANSICOLD"
+                  consignee: "CTD - Australia"
+                  extracted_date: "2025-10-13"
+                  confidence: "0.92"
+                  lines: []
+                  error: false
+                  error_messages: []
+        '422':
+          description: Document processing failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "error"
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        example: "INTERNAL_SERVER_ERROR"
+                      message:
+                        type: string
+                        example: "An unexpected error occurred during data extraction"
+                      status_code:
+                        type: integer
+                        example: 500
+                      request_id:
+                        type: string
+                        example: "uuid-string"
+
+  /api/prompts/create:
+    post:
+      tags:
+        - Prompt Management
+      summary: Create a new prompt template
+      description: Create a new prompt template for document processing.
+      operationId: createPrompt
+      requestBody:
+        description: Prompt creation request
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - prompt_display_name
+                - description
+                - full_prompt_text
+              properties:
+                prompt_display_name:
+                  type: string
+                  description: Display name for the prompt
+                  example: "document-extractor"
+                model_id:
+                  type: string
+                  description: Model ID to use (optional, defaults to configured model)
+                  example: "anthropic.claude-3-5-sonnet-20241022-v2:0"
+                description:
+                  type: string
+                  description: Description of the prompt
+                  example: "Extracts structured data from documents"
+                full_prompt_text:
+                  type: string
+                  description: Complete prompt text with variables
+                  example: "Extract data from this document: {{input_text}}"
+      responses:
+        '201':
+          description: Prompt created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_code:
+                    type: integer
+                    example: 201
+                  details:
+                    type: object
+                    properties:
+                      success:
+                        type: boolean
+                        example: true
+                      prompt_name:
+                        type: string
+                        example: "test-prompt-20241211123456"
+                      prompt_arn:
+                        type: string
+                        example: "arn:aws:bedrock:ap-south-1:123456789012:prompt/ABC123:1"
+                      model_id:
+                        type: string
+                        example: "anthropic.claude-3-5-sonnet-20241022-v2:0"
+                      message:
+                        type: string
+                        example: "Prompt created successfully"
+                      timestamp:
+                        type: string
+                        example: "2024-12-11T12:34:56"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_code:
+                    type: integer
+                    example: 400
+                  status:
+                    type: string
+                    example: "error"
+                  message:
+                    type: string
+                    example: "Invalid prompt text provided"
+                  error_code:
+                    type: string
+                    example: "VALIDATION_ERROR"
+                  validation_errors:
+                    type: array
+                    items:
+                      type: string
+                    example: ["Prompt must contain {{input_text}} variable"]
+                  timestamp:
+                    type: string
+                    example: "2024-12-11T12:34:56"
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_code:
+                    type: integer
+                    example: 500
+                  status:
+                    type: string
+                    example: "error"
+                  message:
+                    type: string
+                    example: "Unexpected server error"
+                  error_code:
+                    type: string
+                    example: "SERVER_ERROR"
+                  timestamp:
+                    type: string
+                    example: "2024-12-11T12:34:56"
+
+  /api/prompts/list:
+    get:
+      tags:
+        - Prompt Management
+      summary: List all prompt templates
+      description: Retrieve all available prompt templates.
+      operationId: listPrompts
+      responses:
+        '200':
+          description: Prompts listed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total_prompts:
+                    type: integer
+                    example: 4
+                  prompts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          example: "test-prompt-20241211123456"
+                        id:
+                          type: string
+                          example: "ABC123"
+                        arn:
+                          type: string
+                          example: "arn:aws:bedrock:ap-south-1:123456789012:prompt/ABC123:1"
+                        description:
+                          type: string
+                          example: "Test prompt for document processing"
+                        created_at:
+                          type: string
+                          example: "2024-12-11T12:34:56Z"
+                        updated_at:
+                          type: string
+                          example: "2024-12-11T12:34:56Z"
+                        version:
+                          type: string
+                          example: "1"
+                        published_versions:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              version:
+                                type: string
+                                example: "1"
+                              arn:
+                                type: string
+                                example: "arn:aws:bedrock:ap-south-1:123456789012:prompt/ABC123:1"
+                              updated_at:
+                                type: string
+                                example: "2024-12-11T12:34:56Z"
+                  status_code:
+                    type: integer
+                    example: 200
+        '404':
+          description: Prompt not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_code:
+                    type: integer
+                    example: 404
+                  status:
+                    type: string
+                    example: "error"
+                  message:
+                    type: string
+                    example: "No prompts found"
+                  error_code:
+                    type: string
+                    example: "NOT_FOUND"
+                  timestamp:
+                    type: string
+                    example: "2024-12-11T12:34:56"
+
+  /api/prompts/update:
+    put:
+      tags:
+        - Prompt Management
+      summary: Update a prompt template
+      description: |
+        Updates an existing prompt template. The client must include {{input_text}} variable
+        in their prompt text for proper document processing.
+        
+        This endpoint allows updating the prompt content while maintaining the required
+        {{input_text}} placeholder that will be replaced with actual document content
+        during processing.
+      operationId: updateStaticPrompt
+      requestBody:
+        description: Information for updating the prompt template
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - prompt_arn
+                - full_prompt_text
+              properties:
+                prompt_arn:
+                  type: string
+                  description: ARN of the prompt to update
+                  example: "arn:aws:bedrock:ap-south-1:123456789012:prompt/ABC123"
+                full_prompt_text:
+                  type: string
+                  description: Complete prompt text with {{input_text}} variable
+                  example: "Extract data from this document: {{input_text}}"
+                description:
+                  type: string
+                  description: Optional description update
+                  example: "Updated prompt description"
+                model_id:
+                  type: string
+                  description: Model ID to use for inference
+                  example: "anthropic.claude-3-5-sonnet-20241022-v2:0"
+      responses:
+        '200':
+          description: Prompt updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_code:
+                    type: integer
+                    example: 200
+                  status:
+                    type: string
+                    example: "success"
+                  message:
+                    type: string
+                    example: "Prompt updated successfully"
+                  prompt_arn:
+                    type: string
+                    example: "arn:aws:bedrock:ap-south-1:123456789012:prompt/ABC123"
+                  active_variant:
+                    type: string
+                    example: "v1"
+                  model_id:
+                    type: string
+                    example: "anthropic.claude-3-5-sonnet-20241022-v2:0"
+                  arn:
+                    type: string
+                    example: "arn:aws:bedrock:ap-south-1:123456789012:prompt/ABC123"
+                  updated_at:
+                    type: string
+                    example: "2024-12-11T12:34:56Z"
+                  note:
+                    type: string
+                    example: "You can now invoke this prompt with just raw text input"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_code:
+                    type: integer
+                    example: 400
+                  status:
+                    type: string
+                    example: "error"
+                  message:
+                    type: string
+                    example: "Invalid prompt text provided"
+                  error_code:
+                    type: string
+                    example: "VALIDATION_ERROR"
+                  validation_errors:
+                    type: array
+                    items:
+                      type: string
+                    example: ["Prompt must contain {{input_text}} variable"]
+                  timestamp:
+                    type: string
+                    example: "2024-12-11T12:34:56"
+
+components:
+  schemas:
+    LineItem:
+      type: object
+      properties:
+        document_url:
+          type: string
+          format: uri
+          description: URL of the parent document.
+          example: "https://storage.example.com/documents/invoice123.pdf"
+        shipper:
+          type: string
+          description: Shipper name extracted from the document.
+          example: "Carrier TRANSICOLD"
+        consignee:
+          type: string
+          description: Consignee name extracted from the document.
+          example: "CTD - Australia"
+        file_name:
+          type: string
+          description: Original filename of the document.
+          example: "wowl_408_537437_20408833_20251011161600.pdf"
+        error:
+          type: boolean
+          description: Flag indicating if there was an error during processing.
+          example: false
+        error_messages:
+          type: array
+          description: List of error messages if any errors occurred during processing.
+          items:
+            type: string
+          example: []
+        extracted_date:
+          type: string
+          format: date
+          description: Date extracted from the document processing result.
+          example: "2025-10-13"
+        confidence:
+          type: string
+          description: Confidence score of the extraction process (0.0 to 1.0).
+          example: "0.92"
+        lines:
+          type: array
+          description: Line items extracted from the document, formatted according to JSON schema.
+          items:
+            $ref: '#/components/schemas/LineItemDetail'
+
+    LineItemDetail:
+      type: object
+      properties:
+        po_number:
+          type: string
+          description: Purchase Order number associated with the line item.
+          example: "10896639"
+        sku:
+          type: string
+          description: SKU identifier for the line item.
+          example: "65-60081-50"
+        po_line_number:
+          type: string
+          description: Line number in the purchase order.
+          example: ""
+        description:
+          type: string
+          description: Description of the item.
+          example: "FILTER DRIER/RECEIVER"
+        material:
+          type: string
+          description: Material of the item.
+          example: ""
+        color:
+          type: string
+          description: Color of the item.
+          example: ""
+        size:
+          type: string
+          description: Size of the item.
+          example: ""
+        case_pack:
+          type: string
+          description: Number of items in a case.
+          example: "2"
+        item_quantity:
+          type: string
+          description: Quantity of this item.
+          example: "2"
+        total_packs:
+          type: string
+          description: Total number of packs for this item.
+          example: "2"
+        pack_length:
+          type: string
+          description: Length of the pack.
+          example: "121.92"
+        pack_width:
+          type: string
+          description: Width of the pack.
+          example: "101.6"
+        pack_height:
+          type: string
+          description: Height of the pack.
+          example: "104.14"
+        dimension_unit:
+          type: string
+          description: Unit of measurement for dimensions.
+          example: "CM"
+        net_weight:
+          type: string
+          description: Net weight of this item.
+          example: "0"
+        gross_weight:
+          type: string
+          description: Gross weight of this item.
+          example: "172.365"
+        net_weight_unit:
+          type: string
+          description: Unit of net weight.
+          example: ""
+        gross_weight_unit:
+          type: string
+          description: Unit of gross weight.
+          example: "KG"
+        volume:
+          type: string
+          description: Volume of this item.
+          example: "2.94"
+        volume_unit:
+          type: string
+          description: Unit of volume.
+          example: "CBM"
+        upc:
+          type: string
+          description: Universal Product Code.
+          example: ""
+        container_no:
+          type: string
+          description: Container number.
+          example: ""
+        seal_no:
+          type: string
+          description: Seal number.
+          example: ""
+        pack_type:
+          type: string
+          description: Type of packaging.
+          example: "0"
+
+    PromptRequest:
+      type: object
+      required:
+        - name
+        - variants
+      properties:
+        name:
+          type: string
+          description: Name of the prompt.
+          example: "PackingListExtractor"
+        description:
+          type: string
+          description: Description of the prompt.
+          example: "Extracts structured data from packing list documents"
+        defaultVariant:
+          type: string
+          description: Name of the default variant for the prompt.
+          example: "variant1"
+        variants:
+          type: array
+          description: List of prompt variants with different configurations.
+          items:
+            type: object
+            required:
+              - name
+              - templateType
+              - modelId
+              - templateConfiguration
+            properties:
+              name:
+                type: string
+                description: Name of the variant.
+                example: "variant1"
+              templateType:
+                type: string
+                enum: [TEXT, CHAT]
+                description: Type of template (TEXT or CHAT).
+                example: "TEXT"
+              modelId:
+                type: string
+                description: ID of the Bedrock model to use.
+                example: "anthropic.claude-v2"
+              templateConfiguration:
+                type: object
+                description: Configuration for the prompt template.
+                properties:
+                  text:
+                    type: object
+                    properties:
+                      text:
+                        type: string
+                        description: The prompt template text with variables in {{variable}} format.
+                        example: "Extract the following data from this {{document_type}}: {{document_content}}. Format the response as JSON with fields: shipper, consignee, booking_id."
+                      inputVariables:
+                        type: array
+                        description: Array of input variables used in the template.
+                        items:
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                              description: Name of the variable.
+                              example: "document_content"
+              inferenceConfiguration:
+                type: object
+                description: Inference configuration for the model.
+                properties:
+                  text:
+                    type: object
+                    properties:
+                      maxTokens:
+                        type: integer
+                        description: Maximum number of tokens to generate.
+                        example: 2000
+                      temperature:
+                        type: number
+                        format: float
+                        description: Sampling temperature (0.0 to 1.0).
+                        example: 0.7
+                      topP:
+                        type: number
+                        format: float
+                        description: Top-p sampling parameter.
+                        example: 0.9
+                      stopSequences:
+                        type: array
+                        description: Sequences that will stop generation.
+                        items:
+                          type: string
+        tags:
+          type: object
+          description: Tags to associate with the prompt.
+          additionalProperties:
+            type: string
+          example:
+            environment: "production"
+            purpose: "document_extraction"
+
+    PromptResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique identifier for the prompt.
+          example: "PROMPT123ABC"
+        arn:
+          type: string
+          description: Amazon Resource Name (ARN) of the prompt.
+          example: "arn:aws:bedrock:us-east-1:123456789012:prompt/PROMPT123ABC"
+        name:
+          type: string
+          description: Name of the prompt.
+          example: "PackingListExtractor"
+        description:
+          type: string
+          description: Description of the prompt.
+          example: "Extracts structured data from packing list documents"
+        defaultVariant:
+          type: string
+          description: Name of the default variant.
+          example: "variant1"
+        version:
+          type: string
+          description: Version of the prompt (DRAFT for newly created prompts).
+          example: "DRAFT"
+        variants:
+          type: array
+          description: List of prompt variants.
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+                description: Name of the variant.
+                example: "variant1"
+              templateType:
+                type: string
+                description: Type of template.
+                example: "TEXT"
+              modelId:
+                type: string
+                description: ID of the Bedrock model.
+                example: "anthropic.claude-v2"
+              templateConfiguration:
+                type: object
+                description: Template configuration details.
+              inferenceConfiguration:
+                type: object
+                description: Inference configuration details.
+        createdAt:
+          type: string
+          format: date-time
+          description: Timestamp when the prompt was created.
+          example: "2023-05-16T14:30:22Z"
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp when the prompt was last updated.
+          example: "2023-05-16T14:30:22Z"
+
